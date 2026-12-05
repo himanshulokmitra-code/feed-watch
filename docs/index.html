@@ -4,10 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' https://api.github.com; img-src 'self' data:">
 <title>Feed watch</title>
 <style>
-  :root { --bg:#fff; --fg:#1a1a1a; --muted:#6b6b6b; --line:#e6e6e6; --card:#fafafa; --accent:#0b62d6; --new:#0a7d38; --warn:#b54708; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#141414; --fg:#ececec; --muted:#9a9a9a; --line:#2c2c2c; --card:#1c1c1c; --accent:#6aa5ff; --new:#4cc27a; --warn:#f0a35e; } }
+  :root { --bg:#fff; --fg:#1a1a1a; --muted:#6b6b6b; --line:#e6e6e6; --card:#fafafa; --accent:#0b62d6; --new:#0a7d38; --warn:#b54708; --star:#c98a00; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#141414; --fg:#ececec; --muted:#9a9a9a; --line:#2c2c2c; --card:#1c1c1c; --accent:#6aa5ff; --new:#4cc27a; --warn:#f0a35e; --star:#f2c14e; } }
   * { box-sizing:border-box; }
   [hidden] { display:none !important; }
   body { margin:0; font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--fg); }
@@ -17,6 +18,7 @@
   form.lock { max-width:360px; margin:18vh auto 0; display:grid; gap:10px; }
   input[type=password], input[type=search], select { font:inherit; padding:9px 10px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--fg); width:100%; }
   button { font:inherit; padding:9px 14px; border-radius:8px; border:0; background:var(--accent); color:#fff; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--muted); border:1px solid var(--line); }
   .err { color:var(--warn); font-size:13px; min-height:1em; }
   .bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:14px 0; }
   .bar input[type=search] { flex:1 1 220px; width:auto; }
@@ -25,17 +27,24 @@
   .sources { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
   .src { font-size:12px; padding:2px 8px; border:1px solid var(--line); border-radius:99px; }
   .src.bad { border-color:var(--warn); color:var(--warn); }
+  .sync { font-size:12px; margin-top:6px; }
+  .sync.bad { color:var(--warn); }
   h2 { font-size:15px; margin:22px 0 6px; }
   ul { list-style:none; margin:0; padding:0; }
-  li { padding:10px 0; border-bottom:1px solid var(--line); }
+  li { padding:10px 0; border-bottom:1px solid var(--line); display:flex; gap:10px; align-items:flex-start; }
+  li .body { flex:1; min-width:0; }
   li a { color:var(--accent); text-decoration:none; font-weight:600; }
   li a:hover { text-decoration:underline; }
-  .meta { color:var(--muted); font-size:13px; margin-top:2px; }
+  .star { background:transparent; border:0; padding:0 2px; font-size:20px; line-height:1.2; color:var(--muted); cursor:pointer; }
+  .star.on { color:var(--star); }
+  .meta { color:var(--muted); font-size:13px; margin-top:2px; overflow-wrap:anywhere; }
   .tag { display:inline-block; font-size:11px; font-weight:700; padding:1px 6px; border-radius:4px; margin-right:6px; vertical-align:1px; }
   .tag.new { background:var(--new); color:#fff; }
   .tag.closed { border:1px solid var(--muted); color:var(--muted); }
+  .tag.other { border:1px solid var(--line); color:var(--muted); font-weight:500; }
   details summary { cursor:pointer; color:var(--muted); margin-top:18px; }
   .empty { color:var(--muted); padding:10px 0; }
+  .panel { border:1px solid var(--line); border-radius:10px; padding:12px; margin-top:12px; background:var(--card); display:grid; gap:8px; font-size:14px; }
 </style>
 </head>
 <body>
@@ -51,29 +60,82 @@
 </main>
 <script>
 const NEW_DAYS = 3;
-const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const REPO = "himanshulokmitra-code/feed-watch";
+const SL_PATH = "docs/shortlist.enc";
+const LS = { pass:"fw-pass", token:"fw-token", shortlist:"fw-shortlist" };
 
-async function decrypt(blob, pass) {
+// ---------- crypto: same format as scan.py ----------
+const b64d = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const b64e = a => btoa(String.fromCharCode(...new Uint8Array(a)));
+async function deriveKey(pass, salt, iter) {
   const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pass), "PBKDF2", false, ["deriveKey"]);
-  const key = await crypto.subtle.deriveKey({ name:"PBKDF2", hash:"SHA-256", salt:b64(blob.salt), iterations:blob.iter },
-                                            base, { name:"AES-GCM", length:256 }, false, ["decrypt"]);
-  const pt = await crypto.subtle.decrypt({ name:"AES-GCM", iv:b64(blob.iv) }, key, b64(blob.ct));
+  return crypto.subtle.deriveKey({ name:"PBKDF2", hash:"SHA-256", salt, iterations:iter }, base,
+                                 { name:"AES-GCM", length:256 }, false, ["encrypt", "decrypt"]);
+}
+async function decrypt(blob, pass) {
+  const key = await deriveKey(pass, b64d(blob.salt), blob.iter);
+  const pt = await crypto.subtle.decrypt({ name:"AES-GCM", iv:b64d(blob.iv) }, key, b64d(blob.ct));
   return JSON.parse(new TextDecoder().decode(pt));
 }
+async function encrypt(obj, pass) {
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12)), iter = 600000;
+  const ct = await crypto.subtle.encrypt({ name:"AES-GCM", iv }, await deriveKey(pass, salt, iter), new TextEncoder().encode(JSON.stringify(obj)));
+  return JSON.stringify({ v:1, iter, salt:b64e(salt), iv:b64e(iv), ct:b64e(ct) });
+}
 
-async function open(pass) {
+// ---------- shortlist storage: GitHub (synced) or this device ----------
+// shortlist = { "<company>|<id>": { added, title, company, url, location } }
+let PASS = null, SL = {}, SL_SHA = null;
+const token = () => localStorage.getItem(LS.token);
+const gh = (path, opts = {}) => fetch("https://api.github.com/repos/" + REPO + "/contents/" + path, {
+  ...opts, cache:"no-store",
+  headers:{ "Accept":"application/vnd.github+json", "Authorization":"Bearer " + token(), ...(opts.headers || {}) } });
+const utf8b64 = s => btoa(unescape(encodeURIComponent(s)));
+const b64utf8 = s => decodeURIComponent(escape(atob(s.replace(/\n/g, ""))));
+
+async function loadShortlist() {
+  if (!token()) {
+    SL = JSON.parse(localStorage.getItem(LS.shortlist) || "{}");
+    return "Shortlist saved on this device only.";
+  }
+  const r = await gh(SL_PATH);
+  if (r.status === 404) { SL = {}; SL_SHA = null; return "Shortlist synced (empty)."; }
+  if (!r.ok) throw new Error("GitHub said " + r.status + (r.status === 401 ? " — access key expired or wrong" : ""));
+  const f = await r.json();
+  SL_SHA = f.sha;
+  SL = await decrypt(JSON.parse(b64utf8(f.content)), PASS);
+  return "Shortlist synced across devices.";
+}
+
+async function saveShortlist(change) {
+  change(SL);
+  if (!token()) { localStorage.setItem(LS.shortlist, JSON.stringify(SL)); return "Saved on this device."; }
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const body = { message:"shortlist", content:utf8b64(await encrypt(SL, PASS)) };
+    if (SL_SHA) body.sha = SL_SHA;
+    const r = await gh(SL_PATH, { method:"PUT", body:JSON.stringify(body) });
+    if (r.ok) { SL_SHA = (await r.json()).content.sha; return "Saved and synced."; }
+    if (r.status !== 409 && r.status !== 422) throw new Error("GitHub said " + r.status);
+    await loadShortlist();   // someone else saved first: take theirs, re-apply this change
+    change(SL);
+  }
+  throw new Error("Could not save after 3 tries");
+}
+
+// ---------- page ----------
+async function openData(pass) {
   const res = await fetch("data.enc?t=" + Date.now(), { cache:"no-store" });
   if (!res.ok) throw new Error("No scan data yet.");
   return decrypt(await res.json(), pass);
 }
-
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
 const fmt = iso => iso ? new Date(iso).toLocaleString(undefined, { dateStyle:"medium", timeStyle:"short" }) : "";
 
 function render(state) {
   document.getElementById("lock").hidden = true;
   const app = document.getElementById("app"); app.hidden = false;
-  const jobs = Object.values(state.jobs);
+  const byKey = state.jobs;
+  const jobs = Object.entries(byKey).map(([k, j]) => ({ ...j, key:k }));
   const companies = [...new Set(jobs.map(j => j.company))].sort();
   const cutoff = Date.now() - NEW_DAYS * 864e5;
   const isNew = j => !j.baseline && !j.closed_on && new Date(j.first_seen).getTime() >= cutoff;
@@ -83,54 +145,108 @@ function render(state) {
     <div class="muted">Last scan ${esc(fmt(state.scanned))} · ${jobs.filter(j => !j.closed_on).length} open postings</div>
     <div class="sources">${Object.entries(state.sources).map(([n, s]) =>
       `<span class="src ${s.ok ? "" : "bad"}" title="${esc(s.error || "")}">${esc(n)}: ${s.ok ? s.count : "feed failed"}</span>`).join("")}</div>
+    <div class="sync muted" id="sync">Loading shortlist…</div>
     <div class="bar">
       <input type="search" id="q" placeholder="Filter by title or location">
       <select id="co"><option value="">All companies</option>${companies.map(c => `<option>${esc(c)}</option>`).join("")}</select>
       <label class="chk"><input type="checkbox" id="m" checked> Matches only</label>
-      <button type="button" id="lockbtn" style="background:transparent;color:var(--muted);border:1px solid var(--line)">Lock</button>
+      <button type="button" class="ghost" id="setbtn">Sync</button>
+      <button type="button" class="ghost" id="lockbtn">Lock</button>
+    </div>
+    <div class="panel" id="settings" hidden>
+      <div>To keep one shortlist on all your devices, paste a GitHub access key that can only edit this page's repository.
+        It is stored on this device only. Leave empty to keep the shortlist on this device.</div>
+      <input type="password" id="tok" placeholder="github_pat_…" autocomplete="off">
+      <div class="bar" style="margin:0"><button type="button" id="savetok">Save key</button>
+        <button type="button" class="ghost" id="cleartok">Remove key</button></div>
     </div>
     <div id="list"></div>`;
 
-  const row = j => `<li>
-      ${isNew(j) ? '<span class="tag new">NEW</span>' : ""}${j.closed_on ? '<span class="tag closed">CLOSED</span>' : ""}
+  const setSync = (msg, bad) => { const s = document.getElementById("sync"); s.textContent = msg; s.className = "sync " + (bad ? "bad" : "muted"); };
+
+  const row = j => {
+    const on = !!SL[j.key];
+    return `<li><button class="star ${on ? "on" : ""}" data-k="${esc(j.key)}" title="${on ? "Remove from shortlist" : "Shortlist"}">${on ? "★" : "☆"}</button><div class="body">
+      ${isNew(j) ? '<span class="tag new">NEW</span>' : ""}${j.closed_on ? '<span class="tag closed">CLOSED</span>' : ""}${j.match === false ? '<span class="tag other">other</span>' : ""}
       <a href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">${esc(j.title)}</a>
-      <div class="meta">${esc(j.company)} · ${esc(j.location)} · ID ${esc(j.id)}${j.posted ? " · posted " + esc(j.posted) : ""}${
-        j.closed_on ? " · gone since " + esc(j.closed_on) : (j.baseline ? "" : " · first seen " + esc(fmt(j.first_seen)))}</div></li>`;
-  const section = (title, list) => `<h2>${title} (${list.length})</h2>` +
-      (list.length ? `<ul>${list.map(row).join("")}</ul>` : `<div class="empty">None.</div>`);
+      <div class="meta">${esc(j.company)} · ${esc(j.location)}${j.id ? " · ID " + esc(j.id) : ""}${j.posted ? " · posted " + esc(j.posted) : ""}${
+        j.closed_on ? " · gone since " + esc(j.closed_on) : (j.gone ? " · no longer listed" : (j.baseline || !j.first_seen ? "" : " · first seen " + esc(fmt(j.first_seen))))}</div></div></li>`;
+  };
+  const section = (title, list, emptyMsg = "None.") => `<h2>${title} (${list.length})</h2>` +
+      (list.length ? `<ul>${list.map(row).join("")}</ul>` : `<div class="empty">${emptyMsg}</div>`);
 
   function draw() {
     const q = document.getElementById("q").value.toLowerCase().trim();
     const co = document.getElementById("co").value;
     const m = document.getElementById("m").checked;
-    const shown = jobs.filter(j => (!m || j.match) && (!co || j.company === co) &&
-      (!q || (j.title + " " + j.location).toLowerCase().includes(q)));
-    const by = (a, b) => (b.first_seen || "").localeCompare(a.first_seen || "") || (b.posted || "").localeCompare(a.posted || "");
-    const open = shown.filter(j => !j.closed_on).sort(by);
+    const filt = j => (!co || j.company === co) && (!q || (j.title + " " + j.location).toLowerCase().includes(q));
+    const shown = jobs.filter(filt);
+    const open = shown.filter(j => !j.closed_on);
+    // shortlist: live data when the job is still known, else the saved snapshot
+    const sl = Object.entries(SL).map(([k, s]) => byKey[k] ? { ...byKey[k], key:k } : { ...s, key:k, gone:true })
+                                 .filter(filt).sort((a, b) => (SL[b.key].added || "").localeCompare(SL[a.key].added || ""));
     document.getElementById("list").innerHTML =
-      section("New in the last " + NEW_DAYS + " days", open.filter(isNew)) +
-      section("All open", open.filter(j => !isNew(j)).sort((a, b) => (b.posted || "").localeCompare(a.posted || ""))) +
+      section("★ Shortlisted", sl, "Tap ☆ on any posting to shortlist it.") +
+      section("New in the last " + NEW_DAYS + " days — all postings", open.filter(isNew).sort((a, b) => b.first_seen.localeCompare(a.first_seen))) +
+      section(m ? "All open — matches" : "All open", open.filter(j => !isNew(j) && (!m || j.match)).sort((a, b) => (b.posted || "").localeCompare(a.posted || ""))) +
       `<details><summary>Closed in the last 30 days (${shown.filter(j => j.closed_on).length})</summary><ul>${
         shown.filter(j => j.closed_on).sort((a, b) => b.closed_on.localeCompare(a.closed_on)).map(row).join("")}</ul></details>`;
   }
+
+  document.getElementById("list").addEventListener("click", async e => {
+    const btn = e.target.closest(".star"); if (!btn) return;
+    const k = btn.dataset.k, j = byKey[k] || SL[k];
+    const adding = !SL[k];
+    setSync("Saving…");
+    try {
+      setSync(await saveShortlist(sl => {
+        if (adding) sl[k] = { added:new Date().toISOString(), title:j.title, company:j.company, url:j.url, location:j.location, id:j.id, posted:j.posted };
+        else delete sl[k];
+      }));
+    } catch (x) { setSync("Not saved: " + x.message, true); }
+    draw();
+  });
   ["q", "co", "m"].forEach(id => document.getElementById(id).addEventListener("input", draw));
-  document.getElementById("lockbtn").onclick = () => { localStorage.removeItem("fw-pass"); location.reload(); };
+  document.getElementById("lockbtn").onclick = () => { localStorage.removeItem(LS.pass); location.reload(); };
+  document.getElementById("setbtn").onclick = () => { const p = document.getElementById("settings"); p.hidden = !p.hidden; };
+  const reload = async () => { try { setSync(await loadShortlist()); } catch (x) { setSync("Shortlist: " + x.message, true); } draw(); };
+  document.getElementById("savetok").onclick = async () => {
+    const v = document.getElementById("tok").value.trim(); if (!v) return;
+    const local = JSON.parse(localStorage.getItem(LS.shortlist) || "{}");
+    localStorage.setItem(LS.token, v); document.getElementById("tok").value = "";
+    document.getElementById("settings").hidden = true;
+    await reload();
+    if (Object.keys(local).length) {   // carry this device's shortlist into the synced one
+      try { setSync(await saveShortlist(sl => { for (const k in local) if (!sl[k]) sl[k] = local[k]; })); localStorage.removeItem(LS.shortlist); }
+      catch (x) { setSync("Not merged: " + x.message, true); }
+      draw();
+    }
+  };
+  document.getElementById("cleartok").onclick = async () => {
+    if (token()) localStorage.setItem(LS.shortlist, JSON.stringify(SL));   // keep a copy here
+    localStorage.removeItem(LS.token); document.getElementById("settings").hidden = true; await reload();
+  };
   draw();
+  reload();
+}
+
+async function start(pass, remember) {
+  const state = await openData(pass);
+  PASS = pass;
+  if (remember) localStorage.setItem(LS.pass, pass);
+  render(state);
 }
 
 document.getElementById("lock").addEventListener("submit", async e => {
   e.preventDefault();
-  const pass = document.getElementById("pw").value, err = document.getElementById("err");
+  const err = document.getElementById("err");
   err.textContent = "Opening…";
-  try {
-    const state = await open(pass);
-    if (document.getElementById("remember").checked) localStorage.setItem("fw-pass", pass);
-    render(state);
-  } catch (x) { err.textContent = x.name === "OperationError" ? "Wrong passphrase." : x.message; }
+  try { await start(document.getElementById("pw").value, document.getElementById("remember").checked); }
+  catch (x) { err.textContent = x.name === "OperationError" ? "Wrong passphrase." : x.message; }
 });
 
-const saved = localStorage.getItem("fw-pass");
-if (saved) open(saved).then(render).catch(() => localStorage.removeItem("fw-pass"));
+const saved = localStorage.getItem(LS.pass);
+if (saved) start(saved, false).catch(() => localStorage.removeItem(LS.pass));
 </script>
 </body>
 </html>
