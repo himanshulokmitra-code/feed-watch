@@ -1,0 +1,39 @@
+name: scan
+
+on:
+  schedule:
+    # 08:00, 14:00 and 20:00 India time (cron is UTC; GitHub may start a few minutes late)
+    - cron: "30 2 * * *"
+    - cron: "30 8 * * *"
+    - cron: "30 14 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --quiet cryptography
+      - name: Scan feeds
+        env:
+          FEED_CONFIG: ${{ secrets.FEED_CONFIG }}
+          FEED_PASSPHRASE: ${{ secrets.FEED_PASSPHRASE }}
+        run: python scan.py
+      - name: Save results
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/data.enc
+          git diff --cached --quiet || git commit -m "scan $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push

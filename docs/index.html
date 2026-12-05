@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Feed watch</title>
+<style>
+  :root { --bg:#fff; --fg:#1a1a1a; --muted:#6b6b6b; --line:#e6e6e6; --card:#fafafa; --accent:#0b62d6; --new:#0a7d38; --warn:#b54708; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#141414; --fg:#ececec; --muted:#9a9a9a; --line:#2c2c2c; --card:#1c1c1c; --accent:#6aa5ff; --new:#4cc27a; --warn:#f0a35e; } }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--fg); }
+  main { max-width:900px; margin:0 auto; padding:20px 16px 60px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .muted { color:var(--muted); font-size:13px; }
+  form.lock { max-width:360px; margin:18vh auto 0; display:grid; gap:10px; }
+  input[type=password], input[type=search], select { font:inherit; padding:9px 10px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--fg); width:100%; }
+  button { font:inherit; padding:9px 14px; border-radius:8px; border:0; background:var(--accent); color:#fff; cursor:pointer; }
+  .err { color:var(--warn); font-size:13px; min-height:1em; }
+  .bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:14px 0; }
+  .bar input[type=search] { flex:1 1 220px; width:auto; }
+  .bar select { width:auto; }
+  label.chk { font-size:14px; display:flex; gap:6px; align-items:center; }
+  .sources { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+  .src { font-size:12px; padding:2px 8px; border:1px solid var(--line); border-radius:99px; }
+  .src.bad { border-color:var(--warn); color:var(--warn); }
+  h2 { font-size:15px; margin:22px 0 6px; }
+  ul { list-style:none; margin:0; padding:0; }
+  li { padding:10px 0; border-bottom:1px solid var(--line); }
+  li a { color:var(--accent); text-decoration:none; font-weight:600; }
+  li a:hover { text-decoration:underline; }
+  .meta { color:var(--muted); font-size:13px; margin-top:2px; }
+  .tag { display:inline-block; font-size:11px; font-weight:700; padding:1px 6px; border-radius:4px; margin-right:6px; vertical-align:1px; }
+  .tag.new { background:var(--new); color:#fff; }
+  .tag.closed { border:1px solid var(--muted); color:var(--muted); }
+  details summary { cursor:pointer; color:var(--muted); margin-top:18px; }
+  .empty { color:var(--muted); padding:10px 0; }
+</style>
+</head>
+<body>
+<main>
+  <form class="lock" id="lock">
+    <h1>Feed watch</h1>
+    <input type="password" id="pw" placeholder="Passphrase" autocomplete="current-password" autofocus>
+    <label class="chk"><input type="checkbox" id="remember"> Remember on this device</label>
+    <button type="submit">Open</button>
+    <div class="err" id="err"></div>
+  </form>
+  <div id="app" hidden></div>
+</main>
+<script>
+const NEW_DAYS = 3;
+const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+
+async function decrypt(blob, pass) {
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pass), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey({ name:"PBKDF2", hash:"SHA-256", salt:b64(blob.salt), iterations:blob.iter },
+                                            base, { name:"AES-GCM", length:256 }, false, ["decrypt"]);
+  const pt = await crypto.subtle.decrypt({ name:"AES-GCM", iv:b64(blob.iv) }, key, b64(blob.ct));
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+
+async function open(pass) {
+  const res = await fetch("data.enc?t=" + Date.now(), { cache:"no-store" });
+  if (!res.ok) throw new Error("No scan data yet.");
+  return decrypt(await res.json(), pass);
+}
+
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
+const fmt = iso => iso ? new Date(iso).toLocaleString(undefined, { dateStyle:"medium", timeStyle:"short" }) : "";
+
+function render(state) {
+  document.getElementById("lock").hidden = true;
+  const app = document.getElementById("app"); app.hidden = false;
+  const jobs = Object.values(state.jobs);
+  const companies = [...new Set(jobs.map(j => j.company))].sort();
+  const cutoff = Date.now() - NEW_DAYS * 864e5;
+  const isNew = j => !j.baseline && !j.closed_on && new Date(j.first_seen).getTime() >= cutoff;
+
+  app.innerHTML = `
+    <h1>Feed watch</h1>
+    <div class="muted">Last scan ${esc(fmt(state.scanned))} · ${jobs.filter(j => !j.closed_on).length} open postings</div>
+    <div class="sources">${Object.entries(state.sources).map(([n, s]) =>
+      `<span class="src ${s.ok ? "" : "bad"}" title="${esc(s.error || "")}">${esc(n)}: ${s.ok ? s.count : "feed failed"}</span>`).join("")}</div>
+    <div class="bar">
+      <input type="search" id="q" placeholder="Filter by title or location">
+      <select id="co"><option value="">All companies</option>${companies.map(c => `<option>${esc(c)}</option>`).join("")}</select>
+      <label class="chk"><input type="checkbox" id="m" checked> Matches only</label>
+      <button type="button" id="lockbtn" style="background:transparent;color:var(--muted);border:1px solid var(--line)">Lock</button>
+    </div>
+    <div id="list"></div>`;
+
+  const row = j => `<li>
+      ${isNew(j) ? '<span class="tag new">NEW</span>' : ""}${j.closed_on ? '<span class="tag closed">CLOSED</span>' : ""}
+      <a href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">${esc(j.title)}</a>
+      <div class="meta">${esc(j.company)} · ${esc(j.location)} · ID ${esc(j.id)}${j.posted ? " · posted " + esc(j.posted) : ""}${
+        j.closed_on ? " · gone since " + esc(j.closed_on) : (j.baseline ? "" : " · first seen " + esc(fmt(j.first_seen)))}</div></li>`;
+  const section = (title, list) => `<h2>${title} (${list.length})</h2>` +
+      (list.length ? `<ul>${list.map(row).join("")}</ul>` : `<div class="empty">None.</div>`);
+
+  function draw() {
+    const q = document.getElementById("q").value.toLowerCase().trim();
+    const co = document.getElementById("co").value;
+    const m = document.getElementById("m").checked;
+    const shown = jobs.filter(j => (!m || j.match) && (!co || j.company === co) &&
+      (!q || (j.title + " " + j.location).toLowerCase().includes(q)));
+    const by = (a, b) => (b.first_seen || "").localeCompare(a.first_seen || "") || (b.posted || "").localeCompare(a.posted || "");
+    const open = shown.filter(j => !j.closed_on).sort(by);
+    document.getElementById("list").innerHTML =
+      section("New in the last " + NEW_DAYS + " days", open.filter(isNew)) +
+      section("All open", open.filter(j => !isNew(j)).sort((a, b) => (b.posted || "").localeCompare(a.posted || ""))) +
+      `<details><summary>Closed in the last 30 days (${shown.filter(j => j.closed_on).length})</summary><ul>${
+        shown.filter(j => j.closed_on).sort((a, b) => b.closed_on.localeCompare(a.closed_on)).map(row).join("")}</ul></details>`;
+  }
+  ["q", "co", "m"].forEach(id => document.getElementById(id).addEventListener("input", draw));
+  document.getElementById("lockbtn").onclick = () => { localStorage.removeItem("fw-pass"); location.reload(); };
+  draw();
+}
+
+document.getElementById("lock").addEventListener("submit", async e => {
+  e.preventDefault();
+  const pass = document.getElementById("pw").value, err = document.getElementById("err");
+  err.textContent = "Opening…";
+  try {
+    const state = await open(pass);
+    if (document.getElementById("remember").checked) localStorage.setItem("fw-pass", pass);
+    render(state);
+  } catch (x) { err.textContent = x.name === "OperationError" ? "Wrong passphrase." : x.message; }
+});
+
+const saved = localStorage.getItem("fw-pass");
+if (saved) open(saved).then(render).catch(() => localStorage.removeItem("fw-pass"));
+</script>
+</body>
+</html>
