@@ -217,8 +217,8 @@ function render(state) {
       <input type="search" id="q" placeholder="Filter by title or location">
       <select id="co"><option value="">All companies</option>${companies.map(c => `<option>${esc(c)}</option>`).join("")}</select>
       <label class="chk"><input type="checkbox" id="m" checked> Matches only</label>
-      <select id="fit" title="Fit review${VERD_ON ? " of " + VERD_ON : ""}"><option value="">Any fit</option><option value="apply">Apply</option>
-        <option value="am">Apply + Maybe</option><option value="none">Not reviewed</option><option value="skip">Skip</option></select>
+      <select id="fit" title="Fit review${VERD_ON ? " of " + VERD_ON : ""}"><option value="noskip" selected>Hide skipped</option><option value="apply">Apply</option>
+        <option value="am">Apply + Maybe</option><option value="none">Not reviewed</option><option value="skip">Skipped only</option><option value="">Everything</option></select>
       <button type="button" class="ghost" id="setbtn">Sync</button>
       <button type="button" class="ghost" id="lockbtn">Lock</button>
     </div>
@@ -258,7 +258,8 @@ function render(state) {
     const m = document.getElementById("m").checked;
     const fit = document.getElementById("fit").value;
     const fv = j => (VERD[j.key] || {}).v;
-    const fitOk = j => !fit || (fit === "am" ? ["apply", "maybe"].includes(fv(j)) : fit === "none" ? !fv(j) : fv(j) === fit);
+    // skipped jobs (reviewed, not a fit) are hidden unless asked for; unreviewed ones stay visible
+    const fitOk = j => !fit || (fit === "noskip" ? fv(j) !== "skip" : fit === "am" ? ["apply", "maybe"].includes(fv(j)) : fit === "none" ? !fv(j) : fv(j) === fit);
     const filt = j => (!co || j.company === co) && fitOk(j) && (!q || (j.title + " " + j.location + " " + ((VERD[j.key] || {}).r || "")).toLowerCase().includes(q));
     const shown = jobs.filter(j => filt(j) && !hidden(j.key));
     const open = shown.filter(j => !j.closed_on);
