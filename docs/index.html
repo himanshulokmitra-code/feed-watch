@@ -37,6 +37,8 @@
   li a:hover { text-decoration:underline; }
   .star { background:transparent; border:0; padding:0 2px; font-size:20px; line-height:1.2; color:var(--muted); cursor:pointer; }
   .star.on { color:var(--star); }
+  .x { background:transparent; border:0; padding:0 4px; font-size:16px; line-height:1.5; color:var(--muted); cursor:pointer; margin-left:auto; }
+  .x:hover { color:var(--warn); }
   .meta { color:var(--muted); font-size:13px; margin-top:2px; overflow-wrap:anywhere; }
   .tag { display:inline-block; font-size:11px; font-weight:700; padding:1px 6px; border-radius:4px; margin-right:6px; vertical-align:1px; }
   .tag.new { background:var(--new); color:#fff; }
@@ -84,7 +86,8 @@ async function encrypt(obj, pass) {
 }
 
 // ---------- shortlist storage: GitHub (synced) or this device ----------
-// shortlist = { "<company>|<id>": { added, title, company, url, location } }
+// shortlist = { "<company>|<id>": { added, title, company, url, location, id, posted, hidden? } }
+// hidden:true means "not interested": the job leaves every list until restored.
 let PASS = null, SL = {}, SL_SHA = null;
 const token = () => localStorage.getItem(LS.token);
 const gh = (path, opts = {}) => fetch("https://api.github.com/repos/" + REPO + "/contents/" + path, {
@@ -164,13 +167,17 @@ function render(state) {
 
   const setSync = (msg, bad) => { const s = document.getElementById("sync"); s.textContent = msg; s.className = "sync " + (bad ? "bad" : "muted"); };
 
+  const starred = k => SL[k] && !SL[k].hidden;
+  const hidden = k => SL[k] && SL[k].hidden;
   const row = j => {
-    const on = !!SL[j.key];
-    return `<li><button class="star ${on ? "on" : ""}" data-k="${esc(j.key)}" title="${on ? "Remove from shortlist" : "Shortlist"}">${on ? "★" : "☆"}</button><div class="body">
+    const on = starred(j.key), off = hidden(j.key);
+    const end = off ? `<button class="x" data-act="restore" data-k="${esc(j.key)}" title="Put back in the lists">↺</button>`
+                    : `<button class="x" data-act="hide" data-k="${esc(j.key)}" title="Not interested — remove from lists">✕</button>`;
+    return `<li>${off ? "" : `<button class="star ${on ? "on" : ""}" data-act="star" data-k="${esc(j.key)}" title="${on ? "Remove from shortlist" : "Shortlist"}">${on ? "★" : "☆"}</button>`}<div class="body">
       ${isNew(j) ? '<span class="tag new">NEW</span>' : ""}${j.closed_on ? '<span class="tag closed">CLOSED</span>' : ""}${j.match === false ? '<span class="tag other">other</span>' : ""}
       <a href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">${esc(j.title)}</a>
       <div class="meta">${esc(j.company)} · ${esc(j.location)}${j.id ? " · ID " + esc(j.id) : ""}${j.posted ? " · posted " + esc(j.posted) : ""}${
-        j.closed_on ? " · gone since " + esc(j.closed_on) : (j.gone ? " · no longer listed" : (j.baseline || !j.first_seen ? "" : " · first seen " + esc(fmt(j.first_seen))))}</div></div></li>`;
+        j.closed_on ? " · gone since " + esc(j.closed_on) : (j.gone ? " · no longer listed" : (j.baseline || !j.first_seen ? "" : " · first seen " + esc(fmt(j.first_seen))))}</div></div>${end}</li>`;
   };
   const section = (title, list, emptyMsg = "None.") => `<h2>${title} (${list.length})</h2>` +
       (list.length ? `<ul>${list.map(row).join("")}</ul>` : `<div class="empty">${emptyMsg}</div>`);
@@ -180,28 +187,35 @@ function render(state) {
     const co = document.getElementById("co").value;
     const m = document.getElementById("m").checked;
     const filt = j => (!co || j.company === co) && (!q || (j.title + " " + j.location).toLowerCase().includes(q));
-    const shown = jobs.filter(filt);
+    const shown = jobs.filter(j => filt(j) && !hidden(j.key));
     const open = shown.filter(j => !j.closed_on);
     // shortlist: live data when the job is still known, else the saved snapshot
-    const sl = Object.entries(SL).map(([k, s]) => byKey[k] ? { ...byKey[k], key:k } : { ...s, key:k, gone:true })
+    const sl = Object.entries(SL).filter(([k]) => starred(k)).map(([k, s]) => byKey[k] ? { ...byKey[k], key:k } : { ...s, key:k, gone:true })
                                  .filter(filt).sort((a, b) => (SL[b.key].added || "").localeCompare(SL[a.key].added || ""));
+    const hid = Object.entries(SL).filter(([k]) => hidden(k)).map(([k, s]) => byKey[k] ? { ...byKey[k], key:k } : { ...s, key:k, gone:true })
+                                  .filter(filt).sort((a, b) => (SL[b.key].added || "").localeCompare(SL[a.key].added || ""));
     document.getElementById("list").innerHTML =
       section("★ Shortlisted", sl, "Tap ☆ on any posting to shortlist it.") +
       section("New in the last " + NEW_DAYS + " days — all postings", open.filter(isNew).sort((a, b) => b.first_seen.localeCompare(a.first_seen))) +
       section(m ? "All open — matches" : "All open", open.filter(j => !isNew(j) && (!m || j.match)).sort((a, b) => (b.posted || "").localeCompare(a.posted || ""))) +
       `<details><summary>Closed in the last 30 days (${shown.filter(j => j.closed_on).length})</summary><ul>${
-        shown.filter(j => j.closed_on).sort((a, b) => b.closed_on.localeCompare(a.closed_on)).map(row).join("")}</ul></details>`;
+        shown.filter(j => j.closed_on).sort((a, b) => b.closed_on.localeCompare(a.closed_on)).map(row).join("")}</ul></details>` +
+      `<details><summary>Not interested (${hid.length})</summary><ul>${hid.map(row).join("")}</ul></details>`;
   }
 
   document.getElementById("list").addEventListener("click", async e => {
-    const btn = e.target.closest(".star"); if (!btn) return;
-    const k = btn.dataset.k, j = byKey[k] || SL[k];
-    const adding = !SL[k];
+    const btn = e.target.closest("[data-act]"); if (!btn) return;
+    const k = btn.dataset.k, act = btn.dataset.act, j = byKey[k] || SL[k];
+    const snap = extra => ({ added:new Date().toISOString(), title:j.title, company:j.company, url:j.url, location:j.location, id:j.id, posted:j.posted, ...extra });
+    const adding = !starred(k);
     setSync("Saving…");
     try {
       setSync(await saveShortlist(sl => {
-        if (adding) sl[k] = { added:new Date().toISOString(), title:j.title, company:j.company, url:j.url, location:j.location, id:j.id, posted:j.posted };
-        else delete sl[k];
+        if (act === "hide") sl[k] = snap({ hidden:true });
+        else if (act === "restore" || !adding) delete sl[k];
+        else sl[k] = snap({});
+        // forget "not interested" jobs the scanner has dropped (closed over 30 days ago)
+        for (const x in sl) if (sl[x].hidden && !byKey[x]) delete sl[x];
       }));
     } catch (x) { setSync("Not saved: " + x.message, true); }
     draw();
