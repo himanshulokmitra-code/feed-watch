@@ -156,8 +156,9 @@ def _ago(text):
     return (today - datetime.timedelta(days=n)).isoformat()
 
 def workday(src, country):
-    """src: tenant, wd (e.g. "wd5"), site. The country filter is found in the site's own facets."""
-    base = f"https://{src['tenant']}.{src['wd']}.myworkdayjobs.com"
+    """src: tenant, wd (e.g. "wd5"), site; or host when the site has no wdN part (NXP).
+    The country filter is found in the site's own facets."""
+    base = src.get("host") or f"https://{src['tenant']}.{src['wd']}.myworkdayjobs.com"
     api = f"{base}/wday/cxs/{src['tenant']}/{src['site']}/jobs"
     first = _post(api, {"appliedFacets": {}, "limit": 1, "offset": 0, "searchText": ""})
     # prefer a country-level value ("India"); else every location value naming the country
