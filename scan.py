@@ -494,7 +494,7 @@ def avature(src, country):
         for b in blocks:
             a = re.search(r'href="([^"]*JobDetail/[^"]+)"[^>]*>(.*?)</a>', b, re.S)
             if not a: continue
-            text = html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", b)))
+            text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", b)))   # &nbsp; around the bullets
             m = re.search(r"Location: (.*?) • Ref # (\S+) • Date Posted: (\S+)", text)
             loc = m.group(1).strip() if m else ""
             if not (country in loc or loc.startswith("IN_")):   # Harman also writes "IN_Bangalore_..."
