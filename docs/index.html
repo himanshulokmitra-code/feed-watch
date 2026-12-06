@@ -7,46 +7,67 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' https://api.github.com; img-src 'self' data:">
 <title>Feed watch</title>
 <style>
-  :root { --bg:#fff; --fg:#1a1a1a; --muted:#6b6b6b; --line:#e6e6e6; --card:#fafafa; --accent:#0b62d6; --new:#0a7d38; --warn:#b54708; --star:#c98a00; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#141414; --fg:#ececec; --muted:#9a9a9a; --line:#2c2c2c; --card:#1c1c1c; --accent:#6aa5ff; --new:#4cc27a; --warn:#f0a35e; --star:#f2c14e; } }
+  :root { color-scheme:dark;
+    --bg:#151a28; --bg2:#1b2134; --card:#20283d; --card2:#252e46; --line:#323c58; --fg:#e9ecf5; --muted:#9aa4bd;
+    --accent:#7c9cff; --accent2:#b58cff; --new:#34d399; --warn:#fb923c; --star:#fbbf24; --direct:#38bdf8; --ref:#f472b6; }
   * { box-sizing:border-box; }
   [hidden] { display:none !important; }
-  body { margin:0; font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--fg); }
-  main { max-width:900px; margin:0 auto; padding:20px 16px 60px; }
-  h1 { font-size:20px; margin:0 0 4px; }
+  body { margin:0; font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; color:var(--fg); min-height:100vh;
+    background:radial-gradient(1200px 500px at 10% -10%, #2a2f5a 0%, transparent 60%),
+               radial-gradient(900px 500px at 110% 0%, #3a2350 0%, transparent 55%), var(--bg); background-attachment:fixed; }
+  main { max-width:920px; margin:0 auto; padding:24px 16px 60px; }
+  h1 { font-size:24px; margin:0 0 4px; font-weight:800; letter-spacing:-.3px;
+    background:linear-gradient(90deg, var(--accent), var(--accent2) 55%, var(--ref)); -webkit-background-clip:text; background-clip:text; color:transparent; }
   .muted { color:var(--muted); font-size:13px; }
-  form.lock { max-width:360px; margin:18vh auto 0; display:grid; gap:10px; }
-  input[type=password], input[type=search], select { font:inherit; padding:9px 10px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--fg); width:100%; }
-  button { font:inherit; padding:9px 14px; border-radius:8px; border:0; background:var(--accent); color:#fff; cursor:pointer; }
-  button.ghost { background:transparent; color:var(--muted); border:1px solid var(--line); }
+  form.lock { max-width:380px; margin:16vh auto 0; display:grid; gap:12px; padding:28px; border-radius:18px;
+    background:rgba(32,40,61,.85); border:1px solid var(--line); box-shadow:0 20px 50px rgba(0,0,0,.35); }
+  input[type=password], input[type=search], select { font:inherit; padding:9px 12px; border:1px solid var(--line); border-radius:10px; background:var(--bg2); color:var(--fg); width:100%; }
+  input:focus, select:focus { outline:2px solid var(--accent); outline-offset:0; border-color:transparent; }
+  button { font:inherit; padding:9px 16px; border-radius:10px; border:0; color:#fff; cursor:pointer; font-weight:600;
+    background:linear-gradient(135deg, var(--accent), var(--accent2)); }
+  button:hover { filter:brightness(1.1); }
+  button.ghost { background:var(--bg2); color:var(--muted); border:1px solid var(--line); font-weight:500; }
+  input[type=checkbox] { accent-color:var(--accent); }
   .err { color:var(--warn); font-size:13px; min-height:1em; }
-  .bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:14px 0; }
+  .bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:16px 0; padding:10px; border-radius:14px; background:rgba(27,33,52,.7); border:1px solid var(--line); }
   .bar input[type=search] { flex:1 1 220px; width:auto; }
   .bar select { width:auto; }
   label.chk { font-size:14px; display:flex; gap:6px; align-items:center; }
-  .sources { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
-  .src { font-size:12px; padding:2px 8px; border:1px solid var(--line); border-radius:99px; }
-  .src.bad { border-color:var(--warn); color:var(--warn); }
-  .sync { font-size:12px; margin-top:6px; }
+  .sources { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+  .src { font-size:12px; padding:3px 10px; border-radius:99px; background:color-mix(in srgb, var(--co) 18%, transparent); color:var(--co); border:1px solid color-mix(in srgb, var(--co) 40%, transparent); }
+  .src.bad { --co:var(--warn); }
+  .sync { font-size:12px; margin-top:8px; }
   .sync.bad { color:var(--warn); }
-  h2 { font-size:15px; margin:22px 0 6px; }
-  ul { list-style:none; margin:0; padding:0; }
-  li { padding:10px 0; border-bottom:1px solid var(--line); display:flex; gap:10px; align-items:flex-start; }
+  h2 { font-size:15px; margin:26px 0 8px; display:flex; align-items:center; gap:8px; }
+  h2::before { content:""; width:8px; height:8px; border-radius:50%; background:var(--dot, var(--accent)); box-shadow:0 0 10px var(--dot, var(--accent)); }
+  h2 .sub { font-weight:500; font-size:12px; color:var(--muted); }
+  h2.s-short { --dot:var(--star); } h2.s-new { --dot:var(--new); } h2.s-open { --dot:var(--accent); }
+  ul { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
+  li { padding:11px 12px; border-radius:12px; background:var(--card); border:1px solid var(--line); border-left:4px solid var(--co);
+    display:flex; gap:10px; align-items:flex-start; transition:background .15s, transform .15s; }
+  li:hover { background:var(--card2); transform:translateY(-1px); }
+  li.starred { box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--star) 35%, transparent); }
   li .body { flex:1; min-width:0; }
-  li a { color:var(--accent); text-decoration:none; font-weight:600; }
-  li a:hover { text-decoration:underline; }
-  .star { background:transparent; border:0; padding:0 2px; font-size:20px; line-height:1.2; color:var(--muted); cursor:pointer; }
-  .star.on { color:var(--star); }
-  .x { background:transparent; border:0; padding:0 4px; font-size:16px; line-height:1.5; color:var(--muted); cursor:pointer; margin-left:auto; }
+  li a { color:var(--fg); text-decoration:none; font-weight:650; }
+  li a:hover { color:var(--accent); }
+  .star { background:none; border:0; padding:0 2px; font-size:20px; line-height:1.2; color:var(--muted); font-weight:400; }
+  .star.on { color:var(--star); text-shadow:0 0 10px rgba(251,191,36,.5); }
+  .x { background:none; border:0; padding:0 4px; font-size:16px; line-height:1.5; color:var(--muted); font-weight:400; margin-left:auto; }
   .x:hover { color:var(--warn); }
-  .meta { color:var(--muted); font-size:13px; margin-top:2px; overflow-wrap:anywhere; }
-  .tag { display:inline-block; font-size:11px; font-weight:700; padding:1px 6px; border-radius:4px; margin-right:6px; vertical-align:1px; }
-  .tag.new { background:var(--new); color:#fff; }
+  .meta { color:var(--muted); font-size:13px; margin-top:3px; overflow-wrap:anywhere; }
+  .co { color:var(--co); font-weight:600; }
+  .tag { display:inline-block; font-size:11px; font-weight:700; padding:1px 7px; border-radius:6px; margin-right:6px; vertical-align:1px; }
+  .tag.new { background:var(--new); color:#0b2a1e; }
   .tag.closed { border:1px solid var(--muted); color:var(--muted); }
   .tag.other { border:1px solid var(--line); color:var(--muted); font-weight:500; }
-  details summary { cursor:pointer; color:var(--muted); margin-top:18px; }
-  .empty { color:var(--muted); padding:10px 0; }
-  .panel { border:1px solid var(--line); border-radius:10px; padding:12px; margin-top:12px; background:var(--card); display:grid; gap:8px; font-size:14px; }
+  .route { display:inline-flex; margin-top:8px; border-radius:99px; border:1px solid var(--line); overflow:hidden; background:var(--bg2); }
+  .route button { background:none; color:var(--muted); font-size:12px; font-weight:600; padding:3px 12px; border-radius:0; }
+  .route button.on.direct { background:var(--direct); color:#062233; }
+  .route button.on.referral { background:var(--ref); color:#3a0b24; }
+  details { margin-top:18px; }
+  details summary { cursor:pointer; color:var(--muted); margin-bottom:8px; }
+  .empty { color:var(--muted); padding:12px; border:1px dashed var(--line); border-radius:12px; }
+  .panel { border:1px solid var(--line); border-radius:14px; padding:14px; margin-top:12px; background:var(--card); display:grid; gap:8px; font-size:14px; }
 </style>
 </head>
 <body>
@@ -87,6 +108,7 @@ async function encrypt(obj, pass) {
 
 // ---------- shortlist storage: GitHub (synced) or this device ----------
 // shortlist = { "<company>|<id>": { added, title, company, url, location, id, posted, hidden? } }
+// route: "direct" | "referral" — how the user plans to apply (shortlisted jobs only).
 // hidden:true means "not interested": the job leaves every list until restored.
 let PASS = null, SL = {}, SL_SHA = null;
 const token = () => localStorage.getItem(LS.token);
@@ -132,6 +154,8 @@ async function openData(pass) {
   return decrypt(await res.json(), pass);
 }
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
+const hue = name => { let h = 0; for (const c of String(name)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+const coColor = name => `hsl(${hue(name)} 75% 66%)`;
 const fmt = iso => iso ? new Date(iso).toLocaleString(undefined, { dateStyle:"medium", timeStyle:"short" }) : "";
 
 function render(state) {
@@ -147,7 +171,7 @@ function render(state) {
     <h1>Feed watch</h1>
     <div class="muted">Last scan ${esc(fmt(state.scanned))} · ${jobs.filter(j => !j.closed_on).length} open postings</div>
     <div class="sources">${Object.entries(state.sources).map(([n, s]) =>
-      `<span class="src ${s.ok ? "" : "bad"}" title="${esc(s.error || "")}">${esc(n)}: ${s.ok ? s.count : "feed failed"}</span>`).join("")}</div>
+      `<span class="src ${s.ok ? "" : "bad"}" style="--co:${coColor(n)}" title="${esc(s.error || "")}">${esc(n)}: ${s.ok ? s.count : "feed failed"}</span>`).join("")}</div>
     <div class="sync muted" id="sync">Loading shortlist…</div>
     <div class="bar">
       <input type="search" id="q" placeholder="Filter by title or location">
@@ -173,13 +197,16 @@ function render(state) {
     const on = starred(j.key), off = hidden(j.key);
     const end = off ? `<button class="x" data-act="restore" data-k="${esc(j.key)}" title="Put back in the lists">↺</button>`
                     : `<button class="x" data-act="hide" data-k="${esc(j.key)}" title="Not interested — remove from lists">✕</button>`;
-    return `<li>${off ? "" : `<button class="star ${on ? "on" : ""}" data-act="star" data-k="${esc(j.key)}" title="${on ? "Remove from shortlist" : "Shortlist"}">${on ? "★" : "☆"}</button>`}<div class="body">
+    const r = on ? SL[j.key].route : null;
+    const route = on ? `<div class="route">${[["direct", "Direct"], ["referral", "Referral"]].map(([v, t]) =>
+      `<button class="${v} ${r === v ? "on" : ""}" data-act="route" data-v="${v}" data-k="${esc(j.key)}">${t}</button>`).join("")}</div>` : "";
+    return `<li class="${on ? "starred" : ""}" style="--co:${coColor(j.company)}">${off ? "" : `<button class="star ${on ? "on" : ""}" data-act="star" data-k="${esc(j.key)}" title="${on ? "Remove from shortlist" : "Shortlist"}">${on ? "★" : "☆"}</button>`}<div class="body">
       ${isNew(j) ? '<span class="tag new">NEW</span>' : ""}${j.closed_on ? '<span class="tag closed">CLOSED</span>' : ""}${j.match === false ? '<span class="tag other">other</span>' : ""}
       <a href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">${esc(j.title)}</a>
-      <div class="meta">${esc(j.company)} · ${esc(j.location)}${j.id ? " · ID " + esc(j.id) : ""}${j.posted ? " · posted " + esc(j.posted) : ""}${
-        j.closed_on ? " · gone since " + esc(j.closed_on) : (j.gone ? " · no longer listed" : (j.baseline || !j.first_seen ? "" : " · first seen " + esc(fmt(j.first_seen))))}</div></div>${end}</li>`;
+      <div class="meta"><span class="co">${esc(j.company)}</span> · ${esc(j.location)}${j.id ? " · ID " + esc(j.id) : ""}${j.posted ? " · posted " + esc(j.posted) : ""}${
+        j.closed_on ? " · gone since " + esc(j.closed_on) : (j.gone ? " · no longer listed" : (j.baseline || !j.first_seen ? "" : " · first seen " + esc(fmt(j.first_seen))))}</div>${route}</div>${end}</li>`;
   };
-  const section = (title, list, emptyMsg = "None.") => `<h2>${title} (${list.length})</h2>` +
+  const section = (title, list, emptyMsg = "None.", cls = "", sub = "") => `<h2 class="${cls}">${title} (${list.length})${sub ? ` <span class="sub">${sub}</span>` : ""}</h2>` +
       (list.length ? `<ul>${list.map(row).join("")}</ul>` : `<div class="empty">${emptyMsg}</div>`);
 
   function draw() {
@@ -195,9 +222,10 @@ function render(state) {
     const hid = Object.entries(SL).filter(([k]) => hidden(k)).map(([k, s]) => byKey[k] ? { ...byKey[k], key:k } : { ...s, key:k, gone:true })
                                   .filter(filt).sort((a, b) => (SL[b.key].added || "").localeCompare(SL[a.key].added || ""));
     document.getElementById("list").innerHTML =
-      section("★ Shortlisted", sl, "Tap ☆ on any posting to shortlist it.") +
-      section("New in the last " + NEW_DAYS + " days — all postings", open.filter(isNew).sort((a, b) => b.first_seen.localeCompare(a.first_seen))) +
-      section(m ? "All open — matches" : "All open", open.filter(j => !isNew(j) && (!m || j.match)).sort((a, b) => (b.posted || "").localeCompare(a.posted || ""))) +
+      section("★ Shortlisted", sl, "Tap ☆ on any posting to shortlist it.", "s-short",
+              ["direct", "referral"].map(v => `${v === "direct" ? "Direct" : "Referral"} ${sl.filter(j => SL[j.key].route === v).length}`).join(" · ")) +
+      section("New in the last " + NEW_DAYS + " days — all postings", open.filter(isNew).sort((a, b) => b.first_seen.localeCompare(a.first_seen)), "None.", "s-new") +
+      section(m ? "All open — matches" : "All open", open.filter(j => !isNew(j) && (!m || j.match)).sort((a, b) => (b.posted || "").localeCompare(a.posted || "")), "None.", "s-open") +
       `<details><summary>Closed in the last 30 days (${shown.filter(j => j.closed_on).length})</summary><ul>${
         shown.filter(j => j.closed_on).sort((a, b) => b.closed_on.localeCompare(a.closed_on)).map(row).join("")}</ul></details>` +
       `<details><summary>Not interested (${hid.length})</summary><ul>${hid.map(row).join("")}</ul></details>`;
@@ -211,7 +239,8 @@ function render(state) {
     setSync("Saving…");
     try {
       setSync(await saveShortlist(sl => {
-        if (act === "hide") sl[k] = snap({ hidden:true });
+        if (act === "route") { if (sl[k] && !sl[k].hidden) { if (sl[k].route === btn.dataset.v) delete sl[k].route; else sl[k].route = btn.dataset.v; } }
+        else if (act === "hide") sl[k] = snap({ hidden:true });
         else if (act === "restore" || !adding) delete sl[k];
         else sl[k] = snap({});
         // forget "not interested" jobs the scanner has dropped (closed over 30 days ago)
