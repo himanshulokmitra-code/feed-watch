@@ -571,6 +571,11 @@ def main():
         state["sources"][name] = {"ok": True, "count": len(seen), "checked": now.isoformat(timespec="minutes")}
         print(f"[{name}] {len(found)} postings in {country}, {len(seen)} kept")
 
+    # forget companies removed from the config (their status chip and their jobs)
+    names = {src["name"] for src in cfg["sources"]}
+    state["sources"] = {n: v for n, v in state["sources"].items() if n in names}
+    state["jobs"] = {k: j for k, j in state["jobs"].items() if j["company"] in names}
+
     # forget jobs closed more than 30 days ago
     cutoff = (now.date() - datetime.timedelta(days=30)).isoformat()
     state["jobs"] = {k: j for k, j in state["jobs"].items() if not (j.get("closed_on") and j["closed_on"] < cutoff)}
