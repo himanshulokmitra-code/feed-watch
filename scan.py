@@ -464,11 +464,27 @@ def eightfold(src, country):
             return out
         time.sleep(1.5)
 
+def heading_links(src, country):
+    """Plain careers page listing each job as <h2><a href=".../slug/">Title</a></h2> (JSR Dynamics).
+    src: page, link_prefix (only links starting with it), location, skip (titles to ignore)."""
+    h = _html(src["page"], browser=False)
+    rows, skip = {}, {t.lower() for t in src.get("skip", [])}
+    for url, title in re.findall(r'<h[1-4][^>]*>\s*<a href="([^"]+)"[^>]*>(.*?)</a>\s*</h[1-4]>', h, re.S):
+        title = html.unescape(re.sub(r"<[^>]+>|\s+", " ", title)).strip()
+        if not url.startswith(src["link_prefix"]) or title.lower() in skip or url.rstrip("/") == src["page"].rstrip("/"):
+            continue
+        slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")   # by title: the site reuses links
+        rows[slug] = {"id": slug, "title": title, "location": src.get("location", ""), "posted": "", "url": url}
+    if not rows:
+        raise ValueError("no job headings found")
+    return list(rows.values())
+
 READERS = {"oracle_hcm": oracle_hcm, "ashby": ashby, "lever": lever, "mercedes": mercedes,
            "workday": workday, "amazon": amazon, "workable": workable, "accenture": accenture,
            "capgemini": capgemini, "zwayam": zwayam, "peoplestrong": peoplestrong, "rippling": rippling,
            "page_json": page_json, "neurealm": neurealm, "successfactors": successfactors, "rss": rss,
-           "jibe": jibe, "smartrecruiters": smartrecruiters, "eightfold": eightfold}
+           "jibe": jibe, "smartrecruiters": smartrecruiters, "eightfold": eightfold,
+           "heading_links": heading_links}
 
 
 # ---------- merge with the previous scan ----------
