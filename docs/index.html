@@ -91,7 +91,7 @@ const REPO = "himanshulokmitra-code/feed-watch";
 const SL_PATH = "docs/shortlist.enc";
 const LS = { pass:"fw-pass", token:"fw-token", shortlist:"fw-shortlist" };
 // verdicts = { "<company>|<id>": { v:"apply"|"maybe"|"skip", r:reason, y:years asked } } — one-off fit review
-let VERD = {}, VERD_ON = "";
+let VERD = {}, VERD_ON = "", VERD_EXTRA = {};
 
 // ---------- crypto: same format as scan.py ----------
 const b64d = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
@@ -198,6 +198,9 @@ const fmt = iso => iso ? new Date(iso).toLocaleString(undefined, { dateStyle:"me
 function render(state) {
   document.getElementById("lock").hidden = true;
   const app = document.getElementById("app"); app.hidden = false;
+  // jobs found by hand (Chrome) for sites the scanner can't read: shown like scanned ones
+  for (const [k, x] of Object.entries(VERD_EXTRA)) if (!state.jobs[k])
+    state.jobs[k] = { title:x.title, company:x.company, url:x.url, location:x.location, id:x.id, posted:x.posted, match:true, baseline:true, manual:true };
   const byKey = state.jobs;
   const jobs = Object.entries(byKey).map(([k, j]) => ({ ...j, key:k }));
   const companies = [...new Set(jobs.map(j => j.company))].sort();
@@ -240,7 +243,7 @@ function render(state) {
     const route = on ? `<div class="route">${[["direct", "Direct"], ["referral", "Referral"]].map(([v, t]) =>
       `<button class="${v} ${r === v ? "on" : ""}" data-act="route" data-v="${v}" data-k="${esc(j.key)}">${t}</button>`).join("")}</div>` : "";
     return `<li class="${on ? "starred" : ""}" style="--co:${coColor(j.company)}">${off ? "" : `<button class="star ${on ? "on" : ""}" data-act="star" data-k="${esc(j.key)}" title="${on ? "Remove from shortlist" : "Shortlist"}">${on ? "★" : "☆"}</button>`}<div class="body">
-      ${isNew(j) ? '<span class="tag new">NEW</span>' : ""}${VERD[j.key] ? `<span class="tag ${VERD[j.key].v}">${VERD[j.key].v.toUpperCase()}</span>` : ""}${j.closed_on ? '<span class="tag closed">CLOSED</span>' : ""}${j.match === false ? '<span class="tag other">other</span>' : ""}
+      ${isNew(j) ? '<span class="tag new">NEW</span>' : ""}${VERD[j.key] ? `<span class="tag ${VERD[j.key].v}">${VERD[j.key].v.toUpperCase()}</span>` : ""}${j.closed_on ? '<span class="tag closed">CLOSED</span>' : ""}${j.match === false ? '<span class="tag other">other</span>' : ""}${j.manual ? '<span class="tag other" title="Found by hand on the careers site; not tracked by the daily scan">by hand</span>' : ""}
       <a href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">${esc(j.title)}</a>
       <div class="meta"><span class="co">${esc(j.company)}</span> · ${esc(j.location)}${j.id ? " · ID " + esc(j.id) : ""}${j.posted ? " · posted " + esc(j.posted) : ""}${
         j.closed_on ? " · gone since " + esc(j.closed_on) : (j.gone ? " · no longer listed" : (j.baseline || !j.first_seen ? "" : " · first seen " + esc(fmt(j.first_seen))))}</div>${
@@ -324,7 +327,7 @@ async function start(pass, remember) {
   PASS = pass;
   try {   // optional: fit review of postings (written by a one-off local script)
     const r = await fetch("verdicts.enc?t=" + Date.now(), { cache:"no-store" });
-    if (r.ok) { const d = await decrypt(await r.json(), pass); VERD = d.verdicts || {}; VERD_ON = d.date || ""; }
+    if (r.ok) { const d = await decrypt(await r.json(), pass); VERD = d.verdicts || {}; VERD_ON = d.date || ""; VERD_EXTRA = d.extra || {}; }
   } catch (x) { VERD = {}; }
   if (remember) localStorage.setItem(LS.pass, pass);
   render(state);
