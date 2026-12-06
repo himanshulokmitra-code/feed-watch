@@ -482,10 +482,15 @@ def heading_links(src, country):
 
 def avature(src, country):
     """Avature career sites (Harman): server-rendered search pages, 20 jobs each, worldwide."""
-    host, out, off = src["host"].rstrip("/"), {}, 0
+    host, out, off, seen = src["host"].rstrip("/"), {}, 0, set()
     while off < 3000:
-        h = _html(f"{host}/en_US/careers/SearchJobs/?listFilterMode=1&jobRecordsPerPage=20&jobOffset={off}")
+        h = _html(f"{host}/en_US/careers/SearchJobs/?listFilterMode=1&jobRecordsPerPage=20&jobOffset={off}", timeout=30)
         blocks = h.split("article__header__text__title")[1:]
+        links = set(re.findall(r'href="([^"]*JobDetail/[^"]+)"', h))
+        print(f"  avature offset {off}: {len(blocks)} jobs, {len(links - seen)} new", flush=True)
+        if not links - seen:   # page number ignored or end of list
+            break
+        seen |= links
         for b in blocks:
             a = re.search(r'href="([^"]*JobDetail/[^"]+)"[^>]*>(.*?)</a>', b, re.S)
             if not a: continue
@@ -503,7 +508,7 @@ def avature(src, country):
             break
         off += len(blocks)
         time.sleep(1)
-    if off == 0:
+    if not seen:
         raise ValueError("no job list on the search page")
     return list(out.values())
 
