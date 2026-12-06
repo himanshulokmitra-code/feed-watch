@@ -90,7 +90,14 @@ const LS = { pass:"fw-pass", token:"fw-token", shortlist:"fw-shortlist" };
 // ---------- crypto: same format as scan.py ----------
 const b64d = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const b64e = a => btoa(String.fromCharCode(...new Uint8Array(a)));
-async function deriveKey(pass, salt, iter) {
+// PBKDF2 is slow on purpose (~1 s); remember derived keys for this session.
+const KEYS = new Map();
+function deriveKey(pass, salt, iter) {
+  const id = b64e(salt) + "|" + iter;
+  if (!KEYS.has(id) || KEYS.get(id).pass !== pass) KEYS.set(id, { pass, key:slowKey(pass, salt, iter) });
+  return KEYS.get(id).key;
+}
+async function slowKey(pass, salt, iter) {
   const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pass), "PBKDF2", false, ["deriveKey"]);
   return crypto.subtle.deriveKey({ name:"PBKDF2", hash:"SHA-256", salt, iterations:iter }, base,
                                  { name:"AES-GCM", length:256 }, false, ["encrypt", "decrypt"]);
@@ -100,8 +107,11 @@ async function decrypt(blob, pass) {
   const pt = await crypto.subtle.decrypt({ name:"AES-GCM", iv:b64d(blob.iv) }, key, b64d(blob.ct));
   return JSON.parse(new TextDecoder().decode(pt));
 }
+// Reuses one salt per page load (so the key is derived once); the IV is fresh every time.
+let ENC_SALT = null;
 async function encrypt(obj, pass) {
-  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12)), iter = 600000;
+  ENC_SALT = ENC_SALT || crypto.getRandomValues(new Uint8Array(16));
+  const salt = ENC_SALT, iv = crypto.getRandomValues(new Uint8Array(12)), iter = 600000;
   const ct = await crypto.subtle.encrypt({ name:"AES-GCM", iv }, await deriveKey(pass, salt, iter), new TextEncoder().encode(JSON.stringify(obj)));
   return JSON.stringify({ v:1, iter, salt:b64e(salt), iv:b64e(iv), ct:b64e(ct) });
 }
@@ -128,12 +138,32 @@ async function loadShortlist() {
   if (!r.ok) throw new Error("GitHub said " + r.status + (r.status === 401 ? " — access key expired or wrong" : ""));
   const f = await r.json();
   SL_SHA = f.sha;
-  SL = await decrypt(JSON.parse(b64utf8(f.content)), PASS);
+  const blob = JSON.parse(b64utf8(f.content));
+  SL = await decrypt(blob, PASS);
+  ENC_SALT = b64d(blob.salt);   // its key is now cached, so the next save encrypts at once
   return "Shortlist synced across devices.";
 }
 
-async function saveShortlist(change) {
-  change(SL);
+// Changes are applied to SL at once (the page redraws straight away) and uploaded in
+// the background, one upload at a time. Each change must be repeatable: on a conflict
+// the other device's copy is loaded and every unsaved change is applied to it again.
+let QUEUE = [], UNSAVED = [], SAVING = false;
+function saveShortlist(change, onDone) {
+  change(SL); QUEUE.push(change); UNSAVED.push(change);
+  if (!SAVING) flush(onDone);
+}
+async function flush(onDone) {
+  SAVING = true;
+  while (QUEUE.length) {
+    QUEUE = [];
+    let msg, bad = false;
+    try { msg = await upload(); UNSAVED = QUEUE.slice(); }
+    catch (x) { msg = "Not saved: " + x.message; bad = true; QUEUE = []; UNSAVED = []; }
+    onDone && onDone(msg, bad);
+  }
+  SAVING = false;
+}
+async function upload() {
   if (!token()) { localStorage.setItem(LS.shortlist, JSON.stringify(SL)); return "Saved on this device."; }
   for (let attempt = 0; attempt < 3; attempt++) {
     const body = { message:"shortlist", content:utf8b64(await encrypt(SL, PASS)) };
@@ -141,11 +171,12 @@ async function saveShortlist(change) {
     const r = await gh(SL_PATH, { method:"PUT", body:JSON.stringify(body) });
     if (r.ok) { SL_SHA = (await r.json()).content.sha; return "Saved and synced."; }
     if (r.status !== 409 && r.status !== 422) throw new Error("GitHub said " + r.status);
-    await loadShortlist();   // someone else saved first: take theirs, re-apply this change
-    change(SL);
+    await loadShortlist();   // another device saved first: take theirs, re-apply ours
+    UNSAVED.forEach(c => c(SL)); REDRAW();
   }
   throw new Error("Could not save after 3 tries");
 }
+let REDRAW = () => {};
 
 // ---------- page ----------
 async function openData(pass) {
@@ -236,17 +267,17 @@ function render(state) {
     const k = btn.dataset.k, act = btn.dataset.act, j = byKey[k] || SL[k];
     const snap = extra => ({ added:new Date().toISOString(), title:j.title, company:j.company, url:j.url, location:j.location, id:j.id, posted:j.posted, ...extra });
     const adding = !starred(k);
+    const route = act === "route" ? (SL[k] && SL[k].route === btn.dataset.v ? null : btn.dataset.v) : null;
+    const item = act === "hide" ? snap({ hidden:true }) : snap({});
     setSync("Saving…");
-    try {
-      setSync(await saveShortlist(sl => {
-        if (act === "route") { if (sl[k] && !sl[k].hidden) { if (sl[k].route === btn.dataset.v) delete sl[k].route; else sl[k].route = btn.dataset.v; } }
-        else if (act === "hide") sl[k] = snap({ hidden:true });
-        else if (act === "restore" || !adding) delete sl[k];
-        else sl[k] = snap({});
-        // forget "not interested" jobs the scanner has dropped (closed over 30 days ago)
-        for (const x in sl) if (sl[x].hidden && !byKey[x]) delete sl[x];
-      }));
-    } catch (x) { setSync("Not saved: " + x.message, true); }
+    saveShortlist(sl => {
+      if (act === "route") { if (sl[k] && !sl[k].hidden) { if (route) sl[k].route = route; else delete sl[k].route; } }
+      else if (act === "hide") sl[k] = item;
+      else if (act === "restore" || !adding) delete sl[k];
+      else if (!sl[k] || sl[k].hidden) sl[k] = item;
+      // forget "not interested" jobs the scanner has dropped (closed over 30 days ago)
+      for (const x in sl) if (sl[x].hidden && !byKey[x]) delete sl[x];
+    }, setSync);
     draw();
   });
   ["q", "co", "m"].forEach(id => document.getElementById(id).addEventListener("input", draw));
@@ -260,8 +291,8 @@ function render(state) {
     document.getElementById("settings").hidden = true;
     await reload();
     if (Object.keys(local).length) {   // carry this device's shortlist into the synced one
-      try { setSync(await saveShortlist(sl => { for (const k in local) if (!sl[k]) sl[k] = local[k]; })); localStorage.removeItem(LS.shortlist); }
-      catch (x) { setSync("Not merged: " + x.message, true); }
+      saveShortlist(sl => { for (const k in local) if (!sl[k]) sl[k] = local[k]; },
+                    (msg, bad) => { setSync(msg, bad); if (!bad) localStorage.removeItem(LS.shortlist); });
       draw();
     }
   };
@@ -269,6 +300,7 @@ function render(state) {
     if (token()) localStorage.setItem(LS.shortlist, JSON.stringify(SL));   // keep a copy here
     localStorage.removeItem(LS.token); document.getElementById("settings").hidden = true; await reload();
   };
+  REDRAW = draw;
   draw();
   reload();
 }
