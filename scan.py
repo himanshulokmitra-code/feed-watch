@@ -370,7 +370,8 @@ def successfactors(src, country):
     """SuccessFactors career sites (RMK): HTML search pages, 25 rows each. src host, country_code."""
     host, out, start, total = src["host"].rstrip("/"), [], 0, None
     while True:
-        h = _html(f"{host}/search/?q=&optionsFacetsDD_country={src['country_code']}&startrow={start}", browser=False)
+        cc = f"&optionsFacetsDD_country={src['country_code']}" if src.get("country_code") else ""
+        h = _html(f"{host}/search/?q={cc}&startrow={start}", browser=False)
         if total is None:
             m = re.search(r"Results <b>.*?</b>.*?<b>(\d+)</b>", h, re.S)
             total = int(m.group(1)) if m else 0
@@ -479,12 +480,39 @@ def heading_links(src, country):
         raise ValueError("no job headings found")
     return list(rows.values())
 
+def avature(src, country):
+    """Avature career sites (Harman): server-rendered search pages, 20 jobs each, worldwide."""
+    host, out, off = src["host"].rstrip("/"), {}, 0
+    while off < 3000:
+        h = _html(f"{host}/en_US/careers/SearchJobs/?listFilterMode=1&jobRecordsPerPage=20&jobOffset={off}")
+        blocks = h.split("article__header__text__title")[1:]
+        for b in blocks:
+            a = re.search(r'href="([^"]*JobDetail/[^"]+)"[^>]*>(.*?)</a>', b, re.S)
+            if not a: continue
+            text = html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", b)))
+            m = re.search(r"Location: (.*?) • Ref # (\S+) • Date Posted: (\S+)", text)
+            loc = m.group(1).strip() if m else ""
+            if not (country in loc or loc.startswith("IN_")):   # Harman also writes "IN_Bangalore_..."
+                continue
+            try: posted = datetime.datetime.strptime(m.group(3), "%d-%b-%Y").date().isoformat() if m else ""
+            except ValueError: posted = ""
+            url = html.unescape(a.group(1))
+            out[url] = {"id": url.rstrip("/").rsplit("/", 1)[-1], "title": html.unescape(re.sub(r"\s+", " ", a.group(2))).strip(),
+                        "location": re.sub(r"^IN_|_HII$", "", loc).replace("_", " "), "posted": posted, "url": url}
+        if not blocks:
+            break
+        off += len(blocks)
+        time.sleep(1)
+    if off == 0:
+        raise ValueError("no job list on the search page")
+    return list(out.values())
+
 READERS = {"oracle_hcm": oracle_hcm, "ashby": ashby, "lever": lever, "mercedes": mercedes,
            "workday": workday, "amazon": amazon, "workable": workable, "accenture": accenture,
            "capgemini": capgemini, "zwayam": zwayam, "peoplestrong": peoplestrong, "rippling": rippling,
            "page_json": page_json, "neurealm": neurealm, "successfactors": successfactors, "rss": rss,
            "jibe": jibe, "smartrecruiters": smartrecruiters, "eightfold": eightfold,
-           "heading_links": heading_links}
+           "heading_links": heading_links, "avature": avature}
 
 
 # ---------- merge with the previous scan ----------
@@ -503,8 +531,11 @@ def main():
         state = decrypt(open(DATA).read(), passphrase)
     first_run = not state["jobs"]
 
+    only = {n.strip() for n in os.environ.get("FEED_ONLY", "").split(",") if n.strip()}
     for src in cfg["sources"]:
         name = src["name"]
+        if only and name not in only:
+            continue
         try:
             found = READERS[src["type"]](src, country)
         except Exception as e:  # one broken feed must not stop the rest

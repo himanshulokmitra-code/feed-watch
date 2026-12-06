@@ -7,6 +7,11 @@ on:
     - cron: "30 8 * * *"
     - cron: "30 14 * * *"
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Scan only these companies (comma-separated names); empty = all"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -29,6 +34,7 @@ jobs:
         env:
           FEED_CONFIG: ${{ secrets.FEED_CONFIG }}
           FEED_PASSPHRASE: ${{ secrets.FEED_PASSPHRASE }}
+          FEED_ONLY: ${{ inputs.only }}
         run: python scan.py
       - name: Save results
         run: |
