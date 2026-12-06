@@ -60,6 +60,10 @@
   .tag.new { background:var(--new); color:#0b2a1e; }
   .tag.closed { border:1px solid var(--muted); color:var(--muted); }
   .tag.other { border:1px solid var(--line); color:var(--muted); font-weight:500; }
+  .tag.apply { background:var(--new); color:#0b2a1e; } .tag.maybe { background:var(--star); color:#3a2a05; }
+  .tag.skip { border:1px solid var(--line); color:var(--muted); font-weight:500; }
+  .why { font-size:13px; margin-top:4px; color:#c9d1e6; } .why b { color:var(--muted); font-weight:500; }
+  h2.s-fit { --dot:var(--new); }
   .route { display:inline-flex; margin-top:8px; border-radius:99px; border:1px solid var(--line); overflow:hidden; background:var(--bg2); }
   .route button { background:none; color:var(--muted); font-size:12px; font-weight:600; padding:3px 12px; border-radius:0; }
   .route button.on.direct { background:var(--direct); color:#062233; }
@@ -86,6 +90,8 @@ const NEW_DAYS = 3;
 const REPO = "himanshulokmitra-code/feed-watch";
 const SL_PATH = "docs/shortlist.enc";
 const LS = { pass:"fw-pass", token:"fw-token", shortlist:"fw-shortlist" };
+// verdicts = { "<company>|<id>": { v:"apply"|"maybe"|"skip", r:reason, y:years asked } } — one-off fit review
+let VERD = {}, VERD_ON = "";
 
 // ---------- crypto: same format as scan.py ----------
 const b64d = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
@@ -208,6 +214,8 @@ function render(state) {
       <input type="search" id="q" placeholder="Filter by title or location">
       <select id="co"><option value="">All companies</option>${companies.map(c => `<option>${esc(c)}</option>`).join("")}</select>
       <label class="chk"><input type="checkbox" id="m" checked> Matches only</label>
+      <select id="fit" title="Fit review${VERD_ON ? " of " + VERD_ON : ""}"><option value="">Any fit</option><option value="apply">Apply</option>
+        <option value="am">Apply + Maybe</option><option value="none">Not reviewed</option><option value="skip">Skip</option></select>
       <button type="button" class="ghost" id="setbtn">Sync</button>
       <button type="button" class="ghost" id="lockbtn">Lock</button>
     </div>
@@ -232,10 +240,11 @@ function render(state) {
     const route = on ? `<div class="route">${[["direct", "Direct"], ["referral", "Referral"]].map(([v, t]) =>
       `<button class="${v} ${r === v ? "on" : ""}" data-act="route" data-v="${v}" data-k="${esc(j.key)}">${t}</button>`).join("")}</div>` : "";
     return `<li class="${on ? "starred" : ""}" style="--co:${coColor(j.company)}">${off ? "" : `<button class="star ${on ? "on" : ""}" data-act="star" data-k="${esc(j.key)}" title="${on ? "Remove from shortlist" : "Shortlist"}">${on ? "★" : "☆"}</button>`}<div class="body">
-      ${isNew(j) ? '<span class="tag new">NEW</span>' : ""}${j.closed_on ? '<span class="tag closed">CLOSED</span>' : ""}${j.match === false ? '<span class="tag other">other</span>' : ""}
+      ${isNew(j) ? '<span class="tag new">NEW</span>' : ""}${VERD[j.key] ? `<span class="tag ${VERD[j.key].v}">${VERD[j.key].v.toUpperCase()}</span>` : ""}${j.closed_on ? '<span class="tag closed">CLOSED</span>' : ""}${j.match === false ? '<span class="tag other">other</span>' : ""}
       <a href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">${esc(j.title)}</a>
       <div class="meta"><span class="co">${esc(j.company)}</span> · ${esc(j.location)}${j.id ? " · ID " + esc(j.id) : ""}${j.posted ? " · posted " + esc(j.posted) : ""}${
-        j.closed_on ? " · gone since " + esc(j.closed_on) : (j.gone ? " · no longer listed" : (j.baseline || !j.first_seen ? "" : " · first seen " + esc(fmt(j.first_seen))))}</div>${route}</div>${end}</li>`;
+        j.closed_on ? " · gone since " + esc(j.closed_on) : (j.gone ? " · no longer listed" : (j.baseline || !j.first_seen ? "" : " · first seen " + esc(fmt(j.first_seen))))}</div>${
+        VERD[j.key] && VERD[j.key].v !== "skip" ? `<div class="why">${esc(VERD[j.key].r)}</div>` : ""}${route}</div>${end}</li>`;
   };
   const section = (title, list, emptyMsg = "None.", cls = "", sub = "") => `<h2 class="${cls}">${title} (${list.length})${sub ? ` <span class="sub">${sub}</span>` : ""}</h2>` +
       (list.length ? `<ul>${list.map(row).join("")}</ul>` : `<div class="empty">${emptyMsg}</div>`);
@@ -244,7 +253,10 @@ function render(state) {
     const q = document.getElementById("q").value.toLowerCase().trim();
     const co = document.getElementById("co").value;
     const m = document.getElementById("m").checked;
-    const filt = j => (!co || j.company === co) && (!q || (j.title + " " + j.location).toLowerCase().includes(q));
+    const fit = document.getElementById("fit").value;
+    const fv = j => (VERD[j.key] || {}).v;
+    const fitOk = j => !fit || (fit === "am" ? ["apply", "maybe"].includes(fv(j)) : fit === "none" ? !fv(j) : fv(j) === fit);
+    const filt = j => (!co || j.company === co) && fitOk(j) && (!q || (j.title + " " + j.location + " " + ((VERD[j.key] || {}).r || "")).toLowerCase().includes(q));
     const shown = jobs.filter(j => filt(j) && !hidden(j.key));
     const open = shown.filter(j => !j.closed_on);
     // shortlist: live data when the job is still known, else the saved snapshot
@@ -255,8 +267,10 @@ function render(state) {
     document.getElementById("list").innerHTML =
       section("★ Shortlisted", sl, "Tap ☆ on any posting to shortlist it.", "s-short",
               ["direct", "referral"].map(v => `${v === "direct" ? "Direct" : "Referral"} ${sl.filter(j => SL[j.key].route === v).length}`).join(" · ")) +
+      (Object.keys(VERD).length ? section("✓ Worth applying", open.filter(j => fv(j) === "apply" && !starred(j.key)).sort((a, b) => a.company.localeCompare(b.company)),
+              "None left — all shortlisted or dismissed.", "s-fit", "reviewed " + esc(VERD_ON) + " · full descriptions read") : "") +
       section("New in the last " + NEW_DAYS + " days — all postings", open.filter(isNew).sort((a, b) => b.first_seen.localeCompare(a.first_seen)), "None.", "s-new") +
-      section(m ? "All open — matches" : "All open", open.filter(j => !isNew(j) && (!m || j.match)).sort((a, b) => (b.posted || "").localeCompare(a.posted || "")), "None.", "s-open") +
+      section(m ? "All open — matches" : "All open", open.filter(j => !isNew(j) && (!m || j.match || ["apply", "maybe"].includes(fv(j))) && !(fv(j) === "apply" && !starred(j.key))).sort((a, b) => (b.posted || "").localeCompare(a.posted || "")), "None.", "s-open") +
       `<details><summary>Closed in the last 30 days (${shown.filter(j => j.closed_on).length})</summary><ul>${
         shown.filter(j => j.closed_on).sort((a, b) => b.closed_on.localeCompare(a.closed_on)).map(row).join("")}</ul></details>` +
       `<details><summary>Not interested (${hid.length})</summary><ul>${hid.map(row).join("")}</ul></details>`;
@@ -280,7 +294,7 @@ function render(state) {
     }, setSync);
     draw();
   });
-  ["q", "co", "m"].forEach(id => document.getElementById(id).addEventListener("input", draw));
+  ["q", "co", "m", "fit"].forEach(id => document.getElementById(id).addEventListener("input", draw));
   document.getElementById("lockbtn").onclick = () => { localStorage.removeItem(LS.pass); location.reload(); };
   document.getElementById("setbtn").onclick = () => { const p = document.getElementById("settings"); p.hidden = !p.hidden; };
   const reload = async () => { try { setSync(await loadShortlist()); } catch (x) { setSync("Shortlist: " + x.message, true); } draw(); };
@@ -308,6 +322,10 @@ function render(state) {
 async function start(pass, remember) {
   const state = await openData(pass);
   PASS = pass;
+  try {   // optional: fit review of postings (written by a one-off local script)
+    const r = await fetch("verdicts.enc?t=" + Date.now(), { cache:"no-store" });
+    if (r.ok) { const d = await decrypt(await r.json(), pass); VERD = d.verdicts || {}; VERD_ON = d.date || ""; }
+  } catch (x) { VERD = {}; }
   if (remember) localStorage.setItem(LS.pass, pass);
   render(state);
 }
