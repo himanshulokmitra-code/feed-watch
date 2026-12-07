@@ -260,12 +260,14 @@ function render(state) {
     const fv = j => (VERD[j.key] || {}).v;
     // skipped jobs (reviewed, not a fit) are hidden unless asked for; unreviewed ones stay visible
     const fitOk = j => !fit || (fit === "noskip" ? fv(j) !== "skip" : fit === "am" ? ["apply", "maybe"].includes(fv(j)) : fit === "none" ? !fv(j) : fv(j) === fit);
-    const filt = j => (!co || j.company === co) && fitOk(j) && (!q || (j.title + " " + j.location + " " + ((VERD[j.key] || {}).r || "")).toLowerCase().includes(q));
+    // your shortlist ignores the fit filter: a starred job always shows there
+    const filtNoFit = j => (!co || j.company === co) && (!q || (j.title + " " + j.location + " " + ((VERD[j.key] || {}).r || "")).toLowerCase().includes(q));
+    const filt = j => filtNoFit(j) && fitOk(j);
     const shown = jobs.filter(j => filt(j) && !hidden(j.key));
     const open = shown.filter(j => !j.closed_on);
     // shortlist: live data when the job is still known, else the saved snapshot
     const sl = Object.entries(SL).filter(([k]) => starred(k)).map(([k, s]) => byKey[k] ? { ...byKey[k], key:k } : { ...s, key:k, gone:true })
-                                 .filter(filt).sort((a, b) => (SL[b.key].added || "").localeCompare(SL[a.key].added || ""));
+                                 .filter(filtNoFit).sort((a, b) => (SL[b.key].added || "").localeCompare(SL[a.key].added || ""));
     const hid = Object.entries(SL).filter(([k]) => hidden(k)).map(([k, s]) => byKey[k] ? { ...byKey[k], key:k } : { ...s, key:k, gone:true })
                                   .filter(filt).sort((a, b) => (SL[b.key].added || "").localeCompare(SL[a.key].added || ""));
     document.getElementById("list").innerHTML =
